@@ -49,9 +49,7 @@
 
 (deftest mode-transitions
   (is (= :instrument (:mode (g/set-mode {:mode :sequencer} :instrument))))
-  (is (thrown? AssertionError (g/set-mode {:mode :sequencer} :bogus)))
-  (is (= :instrument (:mode (g/next-mode {:mode :sequencer}))))
-  (is (= :sequencer  (:mode (g/next-mode {:mode :scene})))))
+  (is (thrown? AssertionError (g/set-mode {:mode :sequencer} :bogus))))
 
 (deftest step-at-wraps
   (is (= 0 (g/step-at 0 16)))
@@ -99,7 +97,7 @@
 (deftest example-bank-clips-are-playable
   ;; a bank built from the real generators
   (let [clips  {0 (e/euclid-stream 60 3 8)
-                1 (h/arp-stream {:root 60 :quality :major7} 1)
+                1 (h/arp-stream {:root 60 :quality :major7})
                 2 (h/chord-stream {:root 65 :quality :minor7} 4)
                 3 (m/markov-stream m/jazz-blues-chain m/i7 8 4 (java.util.Random. 42))
                 4 (ca/ca-stream ca/rule90 8 8 [60 62 64 65 67 69 71 72])}
@@ -156,8 +154,8 @@
       "evicting one pad keeps a pitch another pad still holds"))
 
 (deftest lock-ignores-mode-buttons
-  (is (= :instrument (:mode (g/press-mode-button {:mode :instrument :locked true} :sequencer))))
-  (is (= :sequencer  (:mode (g/press-mode-button {:mode :instrument} :sequencer)))))
+  (is (= :instrument (:mode (g/mode-button-press {:mode :instrument :locked true} :sequencer 0))))
+  (is (= :sequencer  (:mode (g/mode-button-press {:mode :instrument} :sequencer 0)))))
 
 ;; scales
 

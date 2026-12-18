@@ -1,14 +1,21 @@
 (ns semigroove.hardware.midi
+  "MIDI keyboard input, routed into the scheduler's pending queue.
+
+   Every action is stamped with a real track name, `default-track` unless
+   start! is given one. That is what lets keyboard voices steal, gate off, and
+   get released independently of the scheduled tracks; without it they key
+   under nil, and release-track, drop-track, and remove-track's pending scrub
+   can never find them.
+
+   start! matches DEV as a case-insensitive regex against (list-inputs). With
+   no argument it picks the first source by name, and never pops the Swing
+   chooser that a bare (midi-in) would."
   (:require [semigroove.audio :as a]
             [semigroove.audio.scheduler :as sched]
-            [clojure.core.async :refer [chan put! go-loop <! close!]]
             [overtone.midi :refer [midi-in midi-sources midi-handle-events]]))
 
 (def default-track
-  "Track live MIDI input plays on. Stamping every action with a real track name
-   is what lets keyboard voices steal, gate off, and get released independently
-   of the scheduled tracks; without it they key under nil and release-track,
-   drop-track, and remove-track's pending scrub can never find them."
+  "Track live MIDI input plays on."
   :midi)
 
 (defn midi->action
@@ -36,38 +43,37 @@
 
 ;; lifecycle
 
-(defonce ^:private midi-state
-         (atom {:device nil
-                :chan   nil}))
+(defonce ^:private input (atom nil))
+
+(defn- close-input!
+  "Detach and close an input opened with overtone.midi/midi-in: its
+   transmitter, then the device."
+  [{:keys [^javax.sound.midi.Transmitter transmitter
+           ^javax.sound.midi.MidiDevice device]}]
+  (.close transmitter)
+  (.close device))
 
 (declare stop!)
 
 (defn start!
-  "Open a MIDI input device and start the router. DEV is a name substring
-   (case-insensitive regex), matched against (list-inputs). With no argument
-   it picks the FIRST source by name; it never pops the Swing chooser that
-   bare (midi-in) would. Calls (a/open!) so scsynth is connected first. Notes
-   play on TRACK, which defaults to `default-track`."
+  "Open the MIDI input named by DEV, a name substring, and route its notes onto
+   TRACK. Throws unless scsynth is connected."
   ([] (start! (-> (midi-sources) first :name) default-track))
   ([dev] (start! dev default-track))
   ([dev track]
    (stop!)
    (a/open!)
-   (let [device (midi-in dev)          ; dev is always a name string here
-         ch     (chan 64)]
-     (midi-handle-events device (fn [event] (put! ch event)))
-     (reset! midi-state {:device device :chan ch})
-     (go-loop []
-              (when-let [ev (<! ch)]
-                (when-let [action (midi->action track ev)]
-                  (swap! sched/scheduler-state update :pending conj action))
-                (recur)))
+   (let [device (midi-in dev)]         ; dev is always a name string here
+     (midi-handle-events device
+                         (fn [event]
+                           (when-let [action (midi->action track event)]
+                             (swap! sched/scheduler-state update :pending conj action))))
+     (reset! input device)
      :started)))
 
 (defn stop!
-  "Close the MIDI channel. Go-loop exits on its next take"
+  "Detach the handler and close the MIDI input device."
   []
-  (when-let [ch (:chan @midi-state)]
-    (close! ch))
-  (reset! midi-state {:device nil :chan nil})
+  (let [[old _] (reset-vals! input nil)]
+    (some-> old close-input!))
   :stopped)

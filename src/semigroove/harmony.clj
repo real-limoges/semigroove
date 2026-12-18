@@ -54,8 +54,7 @@
    :chromatic           [0 1 2 3 4 5 6 7 8 9 10 11]})
 
 (defn scale-tones
-  "Concrete pitches for root and scale. SCALE names an entry in `scales`
-  or a raw internal vector.
+  "Concrete pitches for ROOT and SCALE, a name in `scales` or a raw interval vector.
   (scale-tones 60 :major)      => [60 62 64 65 67 69 71]
   (scale-tones 60 [0 2 4 7 9]) => [60 62 64 67 69]"
   [root scale]
@@ -64,9 +63,8 @@
 
 (defn arp-stream
   "Arpeggiate a chord, one tone per beat, looping every (count tones) beats.
-  The beats-per-note arg is ignored for now; the period is fixed at one beat.
-  (arp-stream {:root 60 :quality :major7} 1) plays 60 64 67 71 on repeat"
-  [chord _beats-per-note]
+  (arp-stream {:root 60 :quality :major7}) plays 60 64 67 71 on repeat"
+  [chord]
   (let [tones (chord-tones chord)]
     (if (seq tones)
       (s/periodic (count tones) (t/notes tones))

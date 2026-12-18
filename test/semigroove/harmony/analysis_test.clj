@@ -55,4 +55,6 @@
 
 (deftest harmonize-needs-a-heptatonic-scale
   (is (= [] (a/chords-from-scale (:major-pentatonic h/scales) 60))
-      "fewer than seven notes can't stack diatonic thirds"))
+      "fewer than seven notes can't stack diatonic thirds")
+  (is (= [] (a/chords-from-scale [0 2 4 5 7 9 10 11] 60))
+      "nor can eight"))

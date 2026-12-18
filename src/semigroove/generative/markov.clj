@@ -1,11 +1,12 @@
 (ns semigroove.generative.markov
+  "Markov chains over chord symbols. `weighted-choice` is pure and
+   deterministic: weights need not sum to 1, since the caller normalizes the
+   roll, and the last pair catches whatever is left."
   (:require [semigroove.core.stream :as s]
             [semigroove.harmony     :as h]))
 
 (defn weighted-choice
-  "Pick one next-state from PAIRS = [[weight state] ...] given ROLL in
-   [0, total). Weights need not sum to 1; the caller normalizes the roll.
-   Pure and deterministic, and the last pair is the catch-all.
+  "Pick one next-state from PAIRS = [[weight state] ...] given ROLL in [0, total).
    (weighted-choice [[0.6 :a] [0.4 :b]] 0.5) => :a"
   [pairs roll]
   (loop [r roll, ps pairs]

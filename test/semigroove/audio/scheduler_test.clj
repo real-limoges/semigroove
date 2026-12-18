@@ -67,12 +67,17 @@
     (is (some? note-on) "expected a note-on action")
     (is (= 0.3 (-> note-on :controls :gain)) "a map's own :gain wins over :velocity")))
 
-(deftest bare-pitch-becomes-full-gain-controls
+(deftest bare-pitch-leaves-gain-to-the-default
   (let [state     (assoc-in base-state [:tracks :t] (s/periodic 1 (t/notes [60])))
         [s' due]  (step state 0)
         [on off]  (sort-by :time-nanos (concat due (:pending s')))]
-    (is (= {:note 60 :gain 1.0} (:controls on)) "bare ints keep their old loudness")
+    (is (= {:note 60} (:controls on)) "no :gain, so the audio default applies")
     (is (= 60 (:note off)))))
+
+(deftest a-given-velocity-becomes-gain
+  (let [stream   (fn [arc] (when (zero? (:start arc)) [(t/event (t/arc 0 1) 60 0.5)]))
+        [_ due]  (step (assoc-in base-state [:tracks :t] stream) 0)]
+    (is (= {:note 60 :gain 0.5} (:controls (first due))))))
 
 (defn- two-track-state []
   (-> (assoc @sched/scheduler-state :beat 0 :start-nanos 0 :pending [] :muted #{} :solo #{} :tracks {})
@@ -101,6 +106,19 @@
         st' (sched/remove-track st :bass)]
     (is (= [:drums] (map :track (:pending st'))))
     (is (not (contains? (:tracks st') :bass)))))
+
+(deftest retire-track-queues-its-release
+  (let [st  (assoc (two-track-state) :pending [{:track :bass :type :off :time-nanos 5}])
+        st' (sched/retire-track st :bass)]
+    (is (= [{:track :bass :type :release}] (map #(select-keys % [:track :type]) (:pending st'))))
+    (is (not (contains? (:tracks st') :bass)))))
+
+(deftest a-release-fires-ahead-of-every-note
+  (let [st      (-> (assoc-in base-state [:tracks :t] (s/periodic 1 (t/notes [60])))
+                    (sched/retire-track :old))
+        [_ due] (step st 0)]
+    (is (= :release (:type (first due))))
+    (is (some #(= :on (:type %)) due))))
 
 ;; Live input (e.g. MIDI) arrives pre-built in :pending on a track that owns no
 ;; stream, so it bypasses audible-tracks. step must still gate it by the mixer.
@@ -137,7 +155,7 @@
     (is (= 17 (:beat st')))
     (is (= 999 (:start-nanos st')))))
 
-;; Window fix (audit B3): drive step with a fake clock, 10 ms per tick.
+;; The step window: drive step with a fake clock, 10 ms per tick.
 
 (def ^:private tick-nanos (* 10 1000000))
 
@@ -194,6 +212,8 @@
     (is (= "bad stream" (.getMessage ^Exception (:bad failed))))
     (is (not (contains? (:tracks s') :bad)) "the bad track is gone")
     (is (contains? (:tracks s') :good) "the good track stays")
+    (is (some #(= {:type :release :track :bad} (select-keys % [:type :track])) due)
+        "the bad track's voices are released")
     (is (some #(= :good (:track %)) all) "the good track still plays")
     (is (= 1/5 (:beat s')) "the cursor still moves")))
 
@@ -239,8 +259,17 @@
                     :pending [{:time-nanos 1}] :tracks {:a (s/silence)})
         st   (sched/start-session busy (s/silence) 42)]
     (is (= [:main] (keys (:tracks st))))
-    (is (= [0 42 [] #{} #{} true 90]
-           ((juxt :beat :start-nanos :pending :muted :solo :running :tempo) st)))))
+    (is (= [0 42 #{} #{} true 90]
+           ((juxt :beat :start-nanos :muted :solo :running :tempo) st)))
+    (is (= [:release-all] (map :type (:pending st))) "the old notes give way to one release")))
+
+(deftest stop-session-keeps-the-transport
+  (let [busy (assoc base-state :beat 17 :running true :tracks {:a (s/silence)}
+                    :pending [{:time-nanos 1 :type :off :track :a :note 60}])
+        st   (sched/stop-session busy)]
+    (is (= {} (:tracks st)))
+    (is (= [:release-all] (map :type (:pending st))))
+    (is (= [17 true] ((juxt :beat :running) st)))))
 
 (deftest retempo-refuses-a-non-positive-bpm
   (is (thrown? clojure.lang.ExceptionInfo (sched/retempo four-notes 0 0)))

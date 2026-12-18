@@ -1,8 +1,7 @@
 {:paths ["src" "resources"]
 
  :deps {org.clojure/clojure           {:mvn/version "1.12.4"}
-        org.clojure/core.async        {:mvn/version "1.10.870-alpha2"}
-        overtone/overtone             {:mvn/version "0.16.3331"}
+        overtone/overtone            {:mvn/version "0.16.3331"}
         net.java.dev.jna/jna          {:mvn/version "5.18.1"}
         net.java.dev.jna/jna-platform {:mvn/version "5.18.1"}
         ;; Java's own macOS MIDI driver silently drops outgoing SysEx, so the
@@ -26,15 +25,14 @@
    ;; non-daemon threads that otherwise hang `-X:test` after the suite passes.
    :exec-fn     semigroove.test-runner/run}
 
-  ;; CI/pre-push alias: replaces deps entirely to exclude Overtone/JNA (x86_64 native libs
-  ;; crash on arm64 at class-init time even when no test touches audio)
   :format
   {:extra-deps {dev.weavejester/cljfmt {:mvn/version "0.13.0"}}
    :main-opts  ["-m" "cljfmt.main" "fix" "src" "test"]}
 
+  ;; CI/pre-push alias: replaces deps entirely to exclude Overtone/JNA (x86_64 native libs
+  ;; crash on arm64 at class-init time even when no test touches audio)
   :test-ci
   {:replace-deps  {org.clojure/clojure    {:mvn/version "1.12.4"}
-                   org.clojure/core.async {:mvn/version "1.10.870-alpha2"}
                    io.github.cognitect-labs/test-runner
                    {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
    :replace-paths ["src" "test"]

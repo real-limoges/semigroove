@@ -49,6 +49,14 @@
   [device note color-key]
   (midi/midi-note-on device note (pad-colors color-key)))
 
+(defn close-ports!
+  "Detach and close a Launchpad's ports, as opened by midi-in and midi-out."
+  [{:keys [in out]}]
+  (.close ^javax.sound.midi.Transmitter (:transmitter in))
+  (.close ^javax.sound.midi.MidiDevice (:device in))
+  (.close ^javax.sound.midi.Receiver (:receiver out))
+  (.close ^javax.sound.midi.MidiDevice (:device out)))
+
 (defn set-button-led!
   "Light a function-row or side button. On the Mini MK3 in programmer mode these
    are control changes, not notes."

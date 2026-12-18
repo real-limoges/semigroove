@@ -3,7 +3,7 @@ name: CI
 on:
   workflow_call:
   push:
-    branches: [main, algebra]
+    branches: [main]
   pull_request:
     branches: [main]
 
