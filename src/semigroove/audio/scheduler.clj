@@ -1,4 +1,27 @@
 (ns semigroove.audio.scheduler
+  "The pure scheduler: one state value, a step that advances it, and the
+   transformers the REPL swaps in.
+
+   The mixer: any solo wins outright and mutes are ignored; otherwise a track
+   sounds unless it is muted. `audible?` decides by mute and solo alone, without
+   consulting :tracks, so it answers for live-input tracks such as :midi that
+   own no stream.
+
+   A tick: `step` queries every audible track over [cursor, beat at now plus
+   the lookahead), moves the cursor to the end of that window, then splits
+   pending into due (within the lookahead) and future. Due note-ons on a track
+   that is not audible are dropped, so the mixer gates live input too;
+   note-offs and releases always pass, so muting mid-note never hangs a voice.
+   A track whose stream throws is retired and reported in FAILED, a map of
+   track name to exception, so one bad stream can't stop the others. FAILED is
+   {} on a clean tick.
+
+   `advance!` publishes a step with one compare-and-set!. When another thread
+   wrote in between (a MIDI note, an add-track or set-tempo from the REPL), the
+   step is thrown away and rerun on the newer value, so no write is ever lost.
+
+   `retempo` re-anchors :start-nanos so the beat sounding now keeps its
+   wall-clock time and every later beat is spaced at the new BPM."
   (:require [semigroove.core.stream :as s]
             [semigroove.core.types :as t]))
 
@@ -19,7 +42,7 @@
 
 (def lookahead-nanos
   "How far ahead of the clock step queries and sends. Trades latency for
-   immunity to JVM jitter; see architecture.md."
+   immunity to JVM jitter."
   (* 100 1000000))
 
 (defn nanos->beat
@@ -44,16 +67,29 @@
       (update :solo   disj track)
       (update :pending (fn [p] (filterv #(not= track (:track %)) p)))))
 
+(def ^:private immediately
+  "A release's :time-nanos. It sorts ahead of every note, so the next tick fires
+   it first; nanoTime can be negative, so zero would not do."
+  Long/MIN_VALUE)
+
+(defn retire-track
+  "Remove a track and queue the release of its voices. The release fires on the
+   tick thread, after every note-on the track already sent, so none of them can
+   outlive it."
+  [state track]
+  (-> (remove-track state track)
+      (update :pending conj {:time-nanos immediately :type :release :track track})))
+
+(def ^:private release-everything
+  {:time-nanos immediately :type :release-all})
+
 (defn mute-track   "Add a track to the muted set." [state track] (update state :muted (fnil conj #{}) track))
 (defn unmute-track "Take a track back out of the muted set." [state track] (update state :muted disj track))
 (defn solo-track   "Solo one track; replaces any existing solo rather than adding to it." [state track] (assoc  state :solo #{track}))
 (defn unsolo       "Clear solo, so mutes decide again." [state]       (assoc  state :solo #{}))
 
 (defn audible?
-  "Whether a track should sound right now, decided by mute/solo alone. It does
-   not consult :tracks, so it answers for live-input tracks (e.g. MIDI) that own
-   no stream just as well as for scheduled ones. Any solo wins outright and mutes
-   are ignored; otherwise a track sounds unless it is muted."
+  "Whether a track should sound right now, decided by mute and solo alone."
   [{:keys [muted solo]} track]
   (if (seq solo)
     (contains? solo track)
@@ -91,16 +127,7 @@
        (catch Exception e {:failed e})))
 
 (defn step
-  "Pure scheduler tick. Returns [new-state due-actions failed].
-   Queries every audible track over [cursor, beat at now + lookahead), moves
-   the cursor to the end of that window, then splits pending into due (within
-   the lookahead) and future. Due note-ons on a track that is not audible are
-   dropped, so the mixer gates live input too; note-offs always pass, so muting
-   mid-note never leaves a voice hanging.
-
-   A track whose stream throws is removed from the new state and reported in
-   FAILED, a map of track name to exception, so one bad stream can't stop the
-   others. FAILED is {} on a clean tick."
+  "Pure scheduler tick. Returns [new-state due-actions failed]."
   [state now-nanos]
   (let [bpm          (:tempo state)
         start-n      (:start-nanos state)
@@ -115,7 +142,7 @@
                        {})
         failed       (into {} (keep (fn [[track r]] (when (contains? r :failed) [track (:failed r)])))
                            results)
-        kept         (reduce remove-track state (keys failed))
+        kept         (reduce retire-track state (keys failed))
         new-actions  (mapcat :actions (vals results))
         all-pending  (sort-by :time-nanos (concat (:pending kept) new-actions))
         cutoff       (+ now-nanos lookahead-nanos)
@@ -127,11 +154,8 @@
      failed]))
 
 (defn advance!
-  "Step the state in STATE-ATOM to NOW-NANOS and publish the result with one
-   compare-and-set!. When another thread wrote in between (a MIDI note, an
-   add-track or set-tempo from the REPL), this step is thrown away and rerun on
-   the newer value, so no write is ever lost. Returns [due failed] from the step
-   that was published."
+  "Step the state in STATE-ATOM to NOW-NANOS and publish it with one
+   compare-and-set!, retrying on a lost race. Returns [due failed]."
   [state-atom now-nanos]
   (loop []
     (let [old              @state-atom
@@ -142,7 +166,8 @@
 
 (defn start-session
   "STATE reset to a fresh session playing STREAM alone on :main from NOW-NANOS:
-   beat 0, no mutes or solos, nothing pending, and :running true."
+   beat 0, no mutes or solos, and :running true. The old session's pending
+   notes are dropped and a release of every voice is queued in their place."
   [state stream now-nanos]
   (assoc state
          :tracks      {:main stream}
@@ -150,14 +175,19 @@
          :solo        #{}
          :beat        0
          :start-nanos now-nanos
-         :pending     []
+         :pending     [release-everything]
          :running     true))
 
+(defn stop-session
+  "STATE with every track and pending note dropped and a release of every voice
+   queued. The transport and :running are left alone, so play picks straight
+   back up."
+  [state]
+  (assoc state :tracks {} :pending [release-everything]))
+
 (defn retempo
-  "Change tempo without moving the present. Re-anchors :start-nanos so the
-   beat sounding at NOW-NANOS keeps its wall-clock time and every later beat is
-   spaced at the new BPM. Refuses a BPM that isn't positive, since the clock
-   divides by it."
+  "Change tempo without moving the present. Refuses a BPM that isn't positive,
+   since the clock divides by it."
   [state bpm now-nanos]
   (when-not (pos? bpm)
     (throw (ex-info (str "tempo must be positive, got " bpm) {:bpm bpm})))

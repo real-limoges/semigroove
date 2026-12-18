@@ -1,4 +1,17 @@
 (ns semigroove.grid
+  "Launchpad mode state as pure data: modes, the sequencer grid, instrument
+   pads, held voices, scales, the volume ladder, and scenes.
+
+   Function-row buttons: a hold of long-press-nanos or more is :reset, and the
+   binding then releases every voice; a tap on a locked grid is
+   :scale-changed; anything else, including a release with no press on
+   record, is :nothing.
+
+   Held pads: HELD is a vector of {:pad :pitch}, oldest first, under a cap of
+   voices. A repeat press of a held pad moves it to newest. press-pad and
+   release-pad return the pitches no held pad still sounds, for the binding to
+   gate off. Keying by pad means a release always finds the pitch its press
+   sounded, whatever the layout has become."
   (:require [semigroove.core.types  :as t]
             [semigroove.core.stream :as s]
             [semigroove.harmony     :as h]))
@@ -21,11 +34,6 @@
 (defn set-mode [state mode]
   {:pre [(some #{mode} modes)]}
   (assoc state :mode mode))
-
-(defn press-mode-button
-  "State after pressing the button for MODE: switches mode unless locked."
-  [state mode]
-  (if (:locked state) state (set-mode state mode)))
 
 (def long-press-nanos
   "How long a function-row button must be held to count as a reset."
@@ -52,10 +60,8 @@
     (and mode (not (:locked state))) (set-mode mode)))
 
 (defn mode-button-release
-  "What releasing a function-row button at NOW-NANOS does, as [state' outcome].
-   A hold of long-press-nanos or more is :reset (the binding then releases every
-   voice); a tap on a locked grid is :scale-changed; otherwise :nothing, which
-   includes a release with no press on record."
+  "What releasing a function-row button at NOW-NANOS does, as [state' outcome]:
+   :reset, :scale-changed, or :nothing."
   [state now-nanos]
   (let [pressed (:mode-press-time state)
         state'  (dissoc state :mode-press-time)]
@@ -64,12 +70,6 @@
       (>= (- now-nanos pressed) long-press-nanos)  [(assoc state' :held []) :reset]
       (:locked state)                              [(cycle-scale state') :scale-changed]
       :else                                        [state' :nothing])))
-
-(defn next-mode
-  "Cycle to next mode because I'm lazy"
-  [state]
-  (let [i (.indexOf modes (:mode state))]
-    (assoc state :mode (nth modes (mod (inc i) (count modes))))))
 
 ;; sequencer
 
@@ -130,11 +130,8 @@
     (vec (distinct (remove still (map :pitch removed))))))
 
 (defn press-pad
-  "Admit PAD sounding PITCH to HELD (entries {:pad :pitch}, oldest first) under
-   a CAP of voices. A repeat press of a held pad moves it to newest. Returns
-   {:held held' :silence pitches}: the pitches of evicted entries that no held
-   pad still sounds, for the binding to gate off. Keying by pad means a release
-   always finds the pitch its press sounded, whatever the layout has become."
+  "Admit PAD sounding PITCH to HELD under a CAP of voices. Returns
+   {:held held' :silence pitches}, the evicted pitches no held pad still sounds."
   [held pad pitch cap]
   (let [mine?   #(= pad (:pad %))
         joined  (conj (filterv (complement mine?) held) {:pad pad :pitch pitch})

@@ -64,7 +64,7 @@
 ;; stream integration
 
 (deftest arp-stream-fires-one-tone-per-beat
-  (let [stream (h/arp-stream {:root 60 :quality :major7} 1)
+  (let [stream (h/arp-stream {:root 60 :quality :major7})
         events (s/query stream (t/arc 0 4))]
     (is (= 4 (count events)))
     (is (= [60 64 67 71] (mapv :value (sort-by #(-> % :part :start) events)))

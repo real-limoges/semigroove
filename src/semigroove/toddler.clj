@@ -28,7 +28,7 @@
 
 (defn -main [& _]
   (try (server/boot!)
-       (catch clojure.lang.ExceptionInfo e
+       (catch Exception e
          (println "Toddler mode could not start:" (.getMessage e))
          (System/exit 1)))
   (master-limiter [:tail (o/foundation-safe-post-default-group)] :ceiling 0.5)

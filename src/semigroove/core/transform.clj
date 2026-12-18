@@ -1,14 +1,16 @@
 (ns semigroove.core.transform
   "Pattern transforms: stream -> stream combinators in the Tidal mold.
-   Pure; every one returns a new stream function and never touches audio."
+   Pure; every one returns a new stream function and never touches audio.
+
+   *cycle* is the unit the cyclic transforms reverse, rotate and divide over.
+   Tidal fixes it at 1; semigroove is beat-based, so it is an explicit knob,
+   defaulting to one bar of 4/4. The arities without a cycle argument read it
+   when the transform is built, not when it is queried."
   (:require [semigroove.core.stream :as s]
             [semigroove.core.types :as t]))
 
 (def ^:dynamic *cycle*
-  "Beats per cycle, the unit the cyclic transforms reverse, rotate and divide
-   over. Tidal fixes it at 1; semigroove is beat-based, so it is an explicit
-   knob. Default 4, one bar of 4/4. The one-cycle-less arities read it when the
-   transform is built, not when it is queried."
+  "Beats per cycle, read when a transform is built."
   4)
 
 (defmacro with-cycle

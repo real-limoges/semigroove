@@ -26,9 +26,10 @@
 ;; Event: A value attached to an arc
 
 (defn event
-  "An event whose :whole and :part are equal."
-  ([arc value]          {:whole arc :part arc :value value :velocity 1.0})
-  ([arc value velocity] {:whole arc :part arc :value value :velocity (or velocity 1.0)}))
+  "An event whose :whole and :part are equal. It carries :velocity only when
+   given one, so an unset velocity leaves the audio layer's default gain alone."
+  ([arc value]          {:whole arc :part arc :value value})
+  ([arc value velocity] (cond-> (event arc value) velocity (assoc :velocity velocity))))
 
 (defn shift-event
   "Slide an event forward by offset beats, moving :whole and :part together."

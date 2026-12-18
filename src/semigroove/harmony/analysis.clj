@@ -32,23 +32,12 @@
 
 (defn scales-for-chord
   "Every scale that contains all the chord's tones. Strict: one stray note and
-   the scale is out, which is why the loose variant exists."
+   the scale is out."
   [chord]
   (let [chord-set (chord-pcs chord)]
     (filterv (fn [{:keys [intervals]}]
                (let [scale-set (set (scale-pcs intervals))]
                  (every? scale-set chord-set)))
-             jazz-scales)))
-
-(defn scales-for-chord-loose
-  "Like scales-for-chord, but only insists on the color tones: I drop the root
-   and keep the next three. Catches scales the strict match throws away over a
-   note nobody's leaning on."
-  [chord]
-  (let [trimmed (take 3 (drop 1 (chord-pcs chord)))]
-    (filterv (fn [{:keys [intervals]}]
-               (let [scale-set (set (scale-pcs intervals))]
-                 (every? scale-set trimmed)))
              jazz-scales)))
 
 (defn classify-intervals
@@ -70,11 +59,11 @@
 
 (defn chords-from-scale
   "The diatonic seventh chords built by stacking thirds on each scale degree.
-   Bails on anything under seven notes; the stacking assumes a heptatonic scale,
+   Bails on anything but seven notes; the stacking assumes a heptatonic scale,
    and I'd rather return nothing than a wrong chord."
   [intervals root]
   (let [n (count intervals)]
-    (if (< n 7)
+    (if (not= n 7)
       []
       (vec
        (for [i (range n)

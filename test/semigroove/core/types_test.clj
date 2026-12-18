@@ -31,9 +31,9 @@
   (testing "explicit velocity round-trips"
     (let [e (t/event (t/arc 0 1) 60 0.7)]
       (is (= 0.7 (:velocity e)))))
-  (testing "default velocity is 1.0"
+  (testing "no velocity unless given, so the audio default gain applies"
     (let [e (t/event (t/arc 0 1) 60)]
-      (is (= 1.0 (:velocity e))))))
+      (is (not (contains? e :velocity))))))
 
 (deftest notes-map-form
   (testing "a control map is the value, untouched"

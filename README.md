@@ -8,8 +8,25 @@ Successor to funktor (Haskell). The design transfers; the implementation does no
 
 - **Clojure** (latest stable) — REPL is the live image; no hot-reload gymnastics.
 - **Overtone** — scsynth client, `defsynth` macro, OSC, MIDI, scheduling primitives.
-- **Emacs + CIDER**: `.dir-locals.el` sets the `:dev` alias, so `cider-jack-in` gets `boot!` and the arm64 JVM options.
+- **Emacs + CIDER**: a `.dir-locals.el` that sets the `:dev` alias gives `cider-jack-in` `boot!` and the arm64 JVM options.
+  It is gitignored, so create it at the repo root (see Setup).
 - **scsynth** — same SuperCollider server you used with funktor.
+
+## Setup
+
+Two local files are gitignored, so a fresh clone makes them once.
+On Apple silicon, JNA needs a stub `libscsynth.dylib` to load Overtone:
+
+```bash
+mkdir -p resources/darwin-aarch64
+echo "" | clang -arch arm64 -dynamiclib -x c - -o resources/darwin-aarch64/libscsynth.dylib
+```
+
+For CIDER, `.dir-locals.el` holds one line:
+
+```elisp
+((clojure-mode . ((cider-clojure-cli-aliases . ":dev"))))
+```
 
 ## Boot
 
@@ -43,10 +60,9 @@ user=> (set-tempo 140)
 user=> (stop)
 ```
 
-> **arm64 note:** Overtone 0.16.3331 ships x86_64-only native libs. The repo includes
-> `resources/darwin-aarch64/libscsynth.dylib` (an empty stub) so JNA loads without error.
-> `boot!` in `dev/user.clj` spawns the real `scsynth` binary directly and connects via
-> `connect-external-server` — the internal Overtone booter does not work on arm64.
+> **arm64 note:** Overtone 0.16.3331 ships x86_64-only native libs, which is why the stub dylib from Setup exists.
+> `boot!` spawns the real `scsynth` binary directly and connects via `connect-external-server`, since Overtone's internal booter does not work on arm64.
+> Anything that needs sound before `boot!` fails with "call boot! first".
 
 No build step, no `:reload`, no foreign-store. Edit a stream, `add-track` it, hear the change.
 
@@ -54,7 +70,10 @@ For the toddler Launchpad, double-click `bin/toddler.command` or run `clj -M:tod
 
 ## Architecture
 
-See `docs/reference/internal/architecture.md`. Layered design ported from Funktor with Clojure idioms substituted (atoms for TVars, Overtone for hosc+PortMidi, namespaces for module hierarchy).
+Layered design ported from Funktor with Clojure idioms substituted (atoms for TVars, Overtone for hosc+PortMidi, namespaces for module hierarchy).
+Each namespace depends only on the ones below it: `semigroove.toddler` on top, then the Launchpad binding, then `semigroove.live`, then MIDI input, then the audio facade and synthdefs, with the pure scheduler and `core` stream algebra at the bottom.
+A stream is a function from an arc of beats to the events inside it.
+`(play stream)` starts one scheduler thread that queries a short look-ahead window about every 10 milliseconds and sends notes to `scsynth` over OSC.
 
 ## Repo layout
 

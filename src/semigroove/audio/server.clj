@@ -1,6 +1,11 @@
 (ns semigroove.audio.server
   "Bring up a local scsynth and connect Overtone to it. Needed on Apple silicon,
-   where Overtone's internal booter cannot start scsynth."
+   where Overtone's internal booter cannot start scsynth.
+
+   boot! is safe to call when scsynth is already running: the second process
+   fails to bind the port and exits, and this one just connects. It throws,
+   naming the path and port, when scsynth is missing or doesn't come up within
+   boot-timeout-ms."
   (:require [clojure.java.io :as io]
             [clojure.java.shell :refer [sh]]
             [overtone.core :as o]
@@ -25,10 +30,7 @@
        (catch java.net.BindException _ true)))
 
 (defn boot!
-  "Start scsynth, connect Overtone, and unmute. Safe to call when scsynth is
-   already running: the second process fails to bind the port and exits, and
-   this one just connects. Throws, naming the path and port, when scsynth is
-   missing or doesn't come up within boot-timeout-ms."
+  "Start scsynth, connect Overtone, and unmute."
   []
   (when-not (.exists (io/file scsynth-path))
     (throw (ex-info (str "No scsynth at " scsynth-path "; is SuperCollider installed?")

@@ -1,4 +1,14 @@
 (ns semigroove.grid.binding
+  "Launchpad wiring over semigroove.grid: pad events in, LEDs and notes out.
+
+   Instrument pads: held notes are keyed by pad, so a release gates the pitch
+   its press sounded even if the scale changed in between. A press on a muted
+   or soloed-out :grid track is still held, so its release stays clean, but it
+   makes no sound.
+
+   start-launchpad! enters programmer mode, paints the current mode, and
+   routes every pad and button through pad-handler. It closes any Launchpad
+   already open first, so a second call never handles a pad twice."
   (:require [overtone.midi                 :as midi]
             [semigroove.audio              :as a]
             [semigroove.audio.scheduler    :as sched]
@@ -20,7 +30,9 @@
          :locked        false
          :scenes        g/empty-scenes}))
 
-(defonce device-atom (atom nil))
+(defonce launchpad
+  ;; {:in :out}, the open Launchpad ports, or nil when none is attached
+  (atom nil))
 
 (def ^:private mode-buttons
   "Function-row button number -> mode. Row 8 in note->coord terms."
@@ -33,6 +45,17 @@
 
 ;; rendering
 
+(def ^:private lock-pad
+  "Row and column of the pad that shows the lock."
+  [7 7])
+
+(defn- instrument-color
+  "An instrument pad's resting color: its field color, or the lock indicator."
+  [{:keys [locked] :as state} row col]
+  (if (and locked (= lock-pad [row col]))
+    :green
+    (g/field-color state row col)))
+
 (defn- render-mode!
   "Repaint the 8x8 and the mode buttons to match grid-state."
   [device]
@@ -43,21 +66,21 @@
       :sequencer  (doseq [step (range 16)]
                     (lp/set-led! device (step->note step) (if (get grid step) :on :dim)))
       :instrument (doseq [row (range 8) col (range 8)]
-                    (lp/set-led! device (lp/coord->note row col) (g/field-color state row col)))
+                    (lp/set-led! device (lp/coord->note row col) (instrument-color state row col)))
       :scene      (doseq [row (range 8) col (range 8)]
                     (lp/set-led! device (lp/coord->note row col)
                                  (g/slot-color scenes (g/rc->pad row col)))))
     (doseq [[button m] mode-buttons]
       (lp/set-button-led! device button (if (= m mode) :mode :off)))
-    ;; Safe mode indicator: steady green on bottom-right pad when locked
     (when locked
-      (lp/set-led! device (lp/coord->note 7 7) :green))))
+      (lp/set-led! device (apply lp/coord->note lock-pad) :green))))
 
 (defn- repaint-if-showing!
   "Repaint when a Launchpad is attached and MODE is the one on screen."
   [mode]
-  (when (and @device-atom (= mode (:mode @grid-state)))
-    (render-mode! @device-atom)))
+  (when-let [{:keys [out]} @launchpad]
+    (when (= mode (:mode @grid-state))
+      (render-mode! out))))
 
 ;; per-mode handlers
 
@@ -71,10 +94,7 @@
         (live/add-track :seq (g/grid->stream grid pitch))))))  ;; swap, don't restart
 
 (defn- handle-instrument
-  "Sound or release one pad on the :grid track. Held notes are keyed by pad, so
-   a release gates the pitch its press sounded even if the scale changed in
-   between. A press on a muted (or soloed-out) :grid track is still held, so its
-   release stays clean, but makes no sound."
+  "Sound or release one pad on the :grid track."
   [device note row col edge]
   (let [{:keys [layout voice max-voices held] :as state} @grid-state]
     (case edge
@@ -84,11 +104,11 @@
                  (doseq [p silence] (a/note-off :grid p))
                  (when (sched/audible? @sched/scheduler-state :grid)
                    (a/note-on :grid (merge voice {:note pitch})))
-                 (lp/set-led! device note :on))  ;; Brighter color when playing
+                 (lp/set-led! device note :press))
       :release (let [{held' :held silence :silence} (g/release-pad held note)]
                  (swap! grid-state assoc :held held')
                  (doseq [p silence] (a/note-off :grid p))
-                 (lp/set-led! device note (g/field-color state row col))))))
+                 (lp/set-led! device note (instrument-color state row col))))))
 
 (defn- handle-scene [device note row col edge]
   ;; press launches the pad's clip onto :scene; it loops until the next launch
@@ -181,21 +201,27 @@
     (catch IllegalArgumentException _
       nil)))
 
+(defn stop-launchpad!
+  "Detach the pad handler and close the Launchpad. Leaves the sound running."
+  []
+  (let [[old _] (reset-vals! launchpad nil)]
+    (some-> old lp/close-ports!))
+  :stopped)
+
 (defn start-launchpad!
-  "Wire up the Launchpad: enter programmer mode, paint the current mode, and
-   route every pad and button through pad-handler. PITCH is the sequencer's
-   note. Returns the MIDI-out device, or nil (with a warning) when no Launchpad
-   is connected."
+  "Wire up the Launchpad, with PITCH as the sequencer's note. Returns the
+   MIDI-out device, or nil (with a warning) when no Launchpad is connected."
   ([] (start-launchpad! 60))
   ([pitch]
-   (if-let [{:keys [out in]} (open-launchpad)]
+   (stop-launchpad!)
+   (if-let [{:keys [out in] :as ports} (open-launchpad)]
      (do
        (a/open!)
        ;; add-track needs a running tick loop to join
        (when-not (:running @sched/scheduler-state)
          (live/play (s/silence)))
        (swap! grid-state assoc :pitch pitch)
-       (reset! device-atom out)
+       (reset! launchpad ports)
        (lp/enter-programmer-mode! out)
        (render-mode! out)
        (midi/midi-handle-events in #(safe-pad-handler % out))
